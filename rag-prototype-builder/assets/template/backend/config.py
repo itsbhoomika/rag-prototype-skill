@@ -8,7 +8,9 @@ from pathlib import Path
 try:  # optional: keeps keys and settings in one git-ignored file
     from dotenv import load_dotenv
 
-    load_dotenv()
+    # Only this project's .env. By default load_dotenv() also searches parent folders, which could
+    # load another project's settings and keys.
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 except ImportError:
     pass
 
@@ -16,6 +18,13 @@ except ImportError:
 def _env(name: str, default: str) -> str:
     value = os.getenv(name)
     return value if value not in (None, "") else default
+
+
+def _number(name: str, default: str, kind=int):
+    try:
+        return kind(_env(name, default))
+    except ValueError:  # the value could be a key pasted on the wrong line, so never show it
+        raise ValueError(f"{name} must be a number (its value is hidden). Fix it in .env.") from None
 
 
 @dataclass
@@ -47,16 +56,16 @@ class Settings:
             llm_model=_env("LLM_MODEL", ""),
             embed_provider=_env("EMBED_PROVIDER", "none").lower(),
             embed_model=_env("EMBED_MODEL", ""),
-            chunk_size=int(_env("CHUNK_SIZE", "1200")),
-            chunk_overlap=int(_env("CHUNK_OVERLAP", "150")),
-            top_k=int(_env("TOP_K", "6")),
-            candidates=int(_env("CANDIDATES", "30")),
-            min_vector_sim=float(_env("MIN_VECTOR_SIM", "0.25")),
+            chunk_size=_number("CHUNK_SIZE", "1200"),
+            chunk_overlap=_number("CHUNK_OVERLAP", "150"),
+            top_k=_number("TOP_K", "6"),
+            candidates=_number("CANDIDATES", "30"),
+            min_vector_sim=_number("MIN_VECTOR_SIM", "0.25", float),
             judge_provider=_env("JUDGE_PROVIDER", "").lower(),
             judge_model=_env("JUDGE_MODEL", ""),
             log_questions=_env("LOG_QUESTIONS", "0") == "1",
             show_unsearched_folders=_env("SHOW_UNSEARCHED_FOLDERS", "1") == "1",
-            claude_effort=_env("CLAUDE_EFFORT", "low"),
+            claude_effort=_env("ANSWER_EFFORT", "low"),
             claude_fallbacks=_env("CLAUDE_FALLBACKS", "1") == "1",
             data_dir=Path(_env("DATA_DIR", "data/sample")),
             users_file=Path(_env("USERS_FILE", "data/users.json")),

@@ -1,10 +1,13 @@
 """API contract, authorization at the HTTP boundary, error reporting, and frontend escaping."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
+from fastapi import FastAPI, Query
 from fastapi.testclient import TestClient
+from pydantic import BaseModel, ConfigDict, Field
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -31,7 +34,7 @@ def test_ask_returns_contract(client):
     r = client.post("/api/ask", json={"user_id": "admin", "question": "What is the return window for kayaks?"})
     assert r.status_code == 200
     body = r.json()
-    assert {"answer", "abstained", "citations", "retrieved", "llm_is_test_stub", "numbers_checked",
+    assert {"answer", "abstained", "citations", "retrieved", "llm_is_test_stub", "llm_served", "numbers_checked",
             "searched_folders", "unsearched_folders", "ignored_instructions"} <= set(body)
     assert {"doc_id", "position"} <= set(body["retrieved"][0])
 
@@ -44,6 +47,69 @@ def test_unknown_user_gets_403(client):
 def test_client_cannot_send_its_own_filters(client):
     r = client.post("/api/ask", json={"user_id": "alice", "question": "kayak warranty", "filters": {"folder": "*"}})
     assert r.status_code == 422
+
+
+ACCESS = re.compile(r"(?:^|[^a-z])(filter|folder|group|role|permission|scope|allowed)s?(?:[^a-z]|$)", re.I)
+
+
+def unsafe_inputs(spec: dict) -> list[str]:
+    """Request inputs that could carry access rules, read from the schema FastAPI generates. It uses
+    the names clients really send, so aliases and models defined in other files are covered."""
+    found: list[str] = []
+
+    def check_name(where: str, name: str) -> None:
+        if ACCESS.search(re.sub(r"(?<=[a-z])(?=[A-Z])", "_", name)):
+            found.append(f"{where}: {name}")
+
+    def walk(where: str, schema: dict, seen: tuple = ()) -> None:
+        ref = schema.get("$ref")
+        if ref:
+            if ref not in seen:
+                walk(where, spec["components"]["schemas"][ref.rsplit("/", 1)[1]], (*seen, ref))
+            return
+        options = [*schema.get("anyOf", []), *schema.get("oneOf", []), *schema.get("allOf", [])]
+        if not options and "type" not in schema and "enum" not in schema and "const" not in schema:
+            found.append(f"{where}: accepts anything")
+        if schema.get("type") == "object" and schema.get("additionalProperties") is not False:
+            found.append(f"{where}: accepts extra fields")
+        for name, child in schema.get("properties", {}).items():
+            check_name(where, name)
+            walk(f"{where}.{name}", child, seen)
+        for child in [*options, *([schema["items"]] if "items" in schema else [])]:
+            walk(where, child, seen)
+
+    for path, methods in spec["paths"].items():
+        for verb, op in methods.items():
+            for param in op.get("parameters", []):
+                check_name(f"{verb} {path}", param["name"])
+            for body in op.get("requestBody", {}).get("content", {}).values():
+                walk(f"{verb} {path}", body.get("schema", {}))
+    return found
+
+
+class Aliased(BaseModel):  # an unsafe model for the test below
+    model_config = ConfigDict(extra="forbid")
+    q2: list[str] = Field(default=[], alias="allowedFolders")
+
+
+def test_no_route_accepts_access_rules_or_unstructured_json(client):
+    assert unsafe_inputs(client.app.openapi()) == []
+
+
+def test_the_request_schema_check_catches_unsafe_routes():
+    bad = FastAPI()
+
+    @bad.post("/raw")
+    def raw(payload: dict): ...
+
+    @bad.post("/alias")
+    def alias(req: Aliased): ...
+
+    @bad.get("/query")
+    def query(q: str = Query(alias="x-folders")): ...
+
+    found = " | ".join(unsafe_inputs(bad.openapi()))
+    assert "post /raw: accepts extra fields" in found and "allowedFolders" in found and "x-folders" in found
 
 
 def test_authorization_enforced_over_http(client):

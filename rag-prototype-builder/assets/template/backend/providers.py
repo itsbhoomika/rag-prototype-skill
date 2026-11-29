@@ -17,9 +17,9 @@ from .config import Settings
 
 DEFAULT_LLM = {
     "anthropic": "claude-opus-5-5",
-    "openai": "gpt-4.1-mini",        # set LLM_MODEL to whatever the key allows
+    "openai": "gpt-6-luna",          # OpenAI's replacement for gpt-4.1-mini; or set LLM_MODEL
     "azure": "",                      # uses AZURE_OPENAI_DEPLOYMENT
-    "gemini": "gemini-3.5-flash",     # 2.5-flash is deprecated; verify at session start
+    "gemini": "gemini-3.6-flash",     # requests for 3.5-flash now go here; check with doctor
     "ollama": "llama3.2:3b",
     "offline": "extractive-stub",
 }
@@ -37,7 +37,8 @@ GEMINI_OPENAI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai/"
 REQUIRED_ENV = {
     "anthropic": ["ANTHROPIC_API_KEY"],
     "openai": ["OPENAI_API_KEY"],
-    "azure": ["AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT"],
+    "azure": ["AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_DEPLOYMENT",
+              "AZURE_OPENAI_EMBED_DEPLOYMENT"],
     "gemini": ["GEMINI_API_KEY"],
     "ollama": [],
     "offline": [],
@@ -46,8 +47,46 @@ REQUIRED_ENV = {
 }
 
 
+# Looks like an API key: a known prefix, or one long unbroken run of letters and digits.
+KEY_SHAPE = re.compile(r"sk-[\w-]{16,}|AIza[\w-]{30,}|AQ\.[\w.-]{20,}|[A-Za-z0-9]{32,}", re.I)
+
+
+def hide_keys(text: str) -> str:
+    """Remove anything that is, or looks like, an API key before text is shown."""
+    for name, value in os.environ.items():
+        if name.endswith("_API_KEY") and value:
+            text = text.replace(value, "[hidden]")
+    return KEY_SHAPE.sub("[hidden]", text)
+
+
+def _provider(setting: str, value: str, options: dict) -> str:
+    if value not in options:  # never show the value: it could be a key pasted on the wrong line
+        raise ValueError(f"{setting} isn't a supported provider (its value is hidden). Options: {', '.join(options)}")
+    return value
+
+
+def _model(setting: str, value: str) -> str:
+    if hide_keys(value) != value:
+        raise ValueError(f"{setting} looks like an API key (its value is hidden). Keys go on the *_API_KEY lines in .env.")
+    return value
+
+
 class LLMRefusal(RuntimeError):
     pass
+
+
+class Completion(str):
+    """Model output, plus the model the provider says produced it ("provider:model").
+
+    That can differ from the configured model: an alias, a provider redirect, or Claude's refusal
+    fallback. It travels with the text, so concurrent requests can't mix it up."""
+
+    served: str
+
+    def __new__(cls, text: str, served: str) -> "Completion":
+        out = super().__new__(cls, text)
+        out.served = served
+        return out
 
 
 # ---------------------------------------------------------------- clients
@@ -71,13 +110,12 @@ def _openai_compatible(provider: str):
 
 # ---------------------------------------------------------------- LLMs
 class LLM:
-    def __init__(self, settings: Settings):
-        self.provider = settings.llm_provider
-        if self.provider not in DEFAULT_LLM:
-            raise ValueError(f"Unknown LLM_PROVIDER '{self.provider}'. Options: {', '.join(DEFAULT_LLM)}")
+    def __init__(self, settings: Settings, role: str = "LLM"):  # role names the settings in errors: LLM or JUDGE
+        self.provider = _provider(f"{role}_PROVIDER", settings.llm_provider, DEFAULT_LLM)
         self.model = settings.llm_model or DEFAULT_LLM[self.provider]
         if self.provider == "azure":
             self.model = settings.llm_model or os.getenv("AZURE_OPENAI_DEPLOYMENT", "")
+        _model(f"{role}_MODEL (or the Azure deployment)" if self.provider == "azure" else f"{role}_MODEL", self.model)
         self.settings = settings
         self._client = None
 
@@ -85,9 +123,9 @@ class LLM:
     def name(self) -> str:
         return f"{self.provider}:{self.model}"
 
-    def complete(self, system: str, user: str) -> str:
+    def complete(self, system: str, user: str) -> Completion:
         if self.provider == "offline":
-            return _offline_answer(user)
+            return Completion(_offline_answer(user), self.name)
         if self.provider == "anthropic":
             return self._anthropic(system, user)
         if self._client is None:
@@ -96,9 +134,9 @@ class LLM:
             model=self.model,
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
         )
-        return resp.choices[0].message.content or ""
+        return Completion(resp.choices[0].message.content or "", f"{self.provider}:{resp.model}")
 
-    def _anthropic(self, system: str, user: str) -> str:
+    def _anthropic(self, system: str, user: str) -> Completion:
         import anthropic
 
         if self._client is None:
@@ -112,6 +150,7 @@ class LLM:
         )
         if self.settings.claude_fallbacks:
             # Server-side refusal fallback: the API re-runs a declined request on a fallback model.
+            # resp.model names the model that answered; it is recorded as llm_served.
             # Turn off with CLAUDE_FALLBACKS=0 (e.g. behind a proxy that rejects beta fields).
             resp = self._client.beta.messages.create(
                 **kwargs, betas=["server-side-fallback-2026-07-01"], extra_body={"fallbacks": "default"}
@@ -120,7 +159,8 @@ class LLM:
             resp = self._client.messages.create(**kwargs)
         if resp.stop_reason == "refusal":
             raise LLMRefusal("model declined the request")
-        return "".join(block.text for block in resp.content if block.type == "text")
+        text = "".join(block.text for block in resp.content if block.type == "text")
+        return Completion(text, f"{self.provider}:{resp.model}")
 
 
 def _offline_answer(user_prompt: str) -> str:
@@ -150,12 +190,11 @@ def _offline_answer(user_prompt: str) -> str:
 # ---------------------------------------------------------------- embeddings
 class Embedder:
     def __init__(self, settings: Settings):
-        self.provider = settings.embed_provider
-        if self.provider not in DEFAULT_EMBED:
-            raise ValueError(f"Unknown EMBED_PROVIDER '{self.provider}'. Options: {', '.join(DEFAULT_EMBED)}")
+        self.provider = _provider("EMBED_PROVIDER", settings.embed_provider, DEFAULT_EMBED)
         self.model = settings.embed_model or DEFAULT_EMBED[self.provider]
         if self.provider == "azure":
             self.model = settings.embed_model or os.getenv("AZURE_OPENAI_EMBED_DEPLOYMENT", "")
+        _model("EMBED_MODEL", self.model)
         self._client = None
 
     @property

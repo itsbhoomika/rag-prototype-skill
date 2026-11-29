@@ -3,7 +3,8 @@
 data/questions.jsonl, one object per line:
   {"id": "q1", "question": "...", "answerable": true, "user_id": "admin",
    "expected_sources": ["returns.md"],          # substrings of chunk ids
-   "expected_answer": "30 days"}                # optional, used by --judge
+   "expected_answer": "30 days",                # answerable items only, used by --judge
+   "note": "..."}                               # optional, for people; never scored
 """
 from __future__ import annotations
 
@@ -41,6 +42,7 @@ def score_item(item: dict, r: dict) -> dict:
         "abstained": r["abstained"],
         "reason": r["reason"],
         "answer": r["answer"],
+        "llm_served": r["llm_served"],
         "hit": (first is not None) if answerable else None,
         "rr": (1 / first if first else 0.0) if answerable else None,
         "cited_expected": any(_matches(c["chunk_id"], expected) for c in r["citations"]) if answerable else None,
@@ -81,7 +83,9 @@ def judge_row(row: dict, item: dict, llm) -> None:
         row["judge_correct"] = False
         return
     prompt = f"Question: {item['question']}\nExpected: {item['expected_answer']}\nSystem: {row['answer']}"
-    verdict = parse_output(llm.complete(JUDGE_SYSTEM, prompt))
+    raw = llm.complete(JUDGE_SYSTEM, prompt)
+    row["judge_served"] = getattr(raw, "served", "")
+    verdict = parse_output(raw)
     if not isinstance(verdict, dict) or not isinstance(verdict.get("correct"), bool):
         raise RuntimeError(f"judge returned unparseable output for {item.get('id')}")
     row["judge_correct"] = verdict["correct"]
@@ -95,7 +99,8 @@ def judge_llm(settings: Settings) -> LLM:
     """
     provider = (settings.judge_provider or settings.llm_provider).lower()
     model = settings.judge_model if (settings.judge_provider or settings.judge_model) else settings.llm_model
-    return LLM(dataclasses.replace(settings, llm_provider=provider, llm_model=model))
+    role = "JUDGE" if settings.judge_provider or settings.judge_model else "LLM"
+    return LLM(dataclasses.replace(settings, llm_provider=provider, llm_model=model), role)
 
 
 def _runs() -> list[Path]:
@@ -110,21 +115,24 @@ def find_comparison(compare: str = "") -> tuple[Path | None, dict]:
     """
     runs = _runs()
     if compare:
-        runs = [p for p in runs if json.loads(p.read_text()).get("label") == compare]
+        runs = [p for p in runs if json.loads(p.read_text(encoding="utf-8")).get("label") == compare]
         if not runs:
             raise FileNotFoundError(f"No eval run labelled '{compare}' in {RUNS_DIR}/. "
                                     f"Run: python -m backend.cli eval --label {compare}")
     if not runs:
         return None, {}
-    return runs[-1], json.loads(runs[-1].read_text())["summary"]
+    return runs[-1], json.loads(runs[-1].read_text(encoding="utf-8"))["summary"]
 
 
 def run(questions_path: str, judge: bool = False, label: str = "", compare: str = "") -> dict:
-    items = [json.loads(l) for l in Path(questions_path).read_text().splitlines() if l.strip()]
+    items = [json.loads(l) for l in Path(questions_path).read_text(encoding="utf-8").splitlines() if l.strip()]
+    mixed = [str(i.get("id")) for i in items if not i.get("answerable", True) and i.get("expected_answer")]
+    if mixed:
+        raise ValueError(f"{', '.join(mixed)}: marked unanswerable but has an expected_answer. If the documents "
+                         "answer it (even with 'no'), set answerable to true. If not, put the text in 'note'.")
     prev_path, prev = find_comparison(compare)  # before running, so a bad --compare fails fast
     rag = RAG()
     judge_model = judge_llm(rag.s) if judge else None
-    self_graded = bool(judge_model) and judge_model.name == rag.llm.name
     rows = []
     for item in items:
         row = score_item(item, rag.ask(item["question"], item.get("user_id", "admin")))
@@ -132,16 +140,26 @@ def run(questions_path: str, judge: bool = False, label: str = "", compare: str 
             judge_row(row, item, judge_model)
         rows.append(row)
 
+    # Compare the models that really ran too: two names can resolve to the same model.
+    llms_served = sorted({r["llm_served"] for r in rows if r["llm_served"]})
+    judges_served = sorted({r["judge_served"] for r in rows if r.get("judge_served")})
+    self_graded = bool(judge_model) and (judge_model.name == rag.llm.name
+                                         or bool(set(llms_served) & set(judges_served)))
+    n_ungraded = sum(1 for i in items if judge_model and i.get("answerable", True) and not i.get("expected_answer"))
+
     summary = summarize(rows)
     RUNS_DIR.mkdir(exist_ok=True)
     path = RUNS_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}{'-' + label if label else ''}.json"
     path.write_text(json.dumps({"label": label, "llm": rag.llm.name, "embedder": rag.embedder.name,
+                                "llms_served": llms_served, "judges_served": judges_served,
                                 "judge": judge_model.name if judge_model else None, "self_graded": self_graded,
                                 "compared_with": prev_path.name if prev_path else None,
-                                "summary": summary, "rows": rows}, indent=2))
+                                "summary": summary, "rows": rows}, indent=2), encoding="utf-8")
 
     stub = "  (TEST STUB LLM: scores are not quality)" if rag.llm.provider == "offline" else ""
     print(f"\nEval {questions_path} with {rag.llm.name}, {rag.embedder.name}{stub}\nSaved {path}")
+    if llms_served and llms_served != [rag.llm.name]:
+        print(f"Answered by: {', '.join(llms_served)} (as reported by the provider)")
     print(f"Compared with: {prev_path.name if prev_path else 'nothing (first run)'}")
     if judge_model:
         print(f"Judge: {judge_model.name}" + ("  WARNING: same model as the generator (self-graded); "
@@ -164,4 +182,5 @@ def run(questions_path: str, judge: bool = False, label: str = "", compare: str 
     summary["n_failed"] = len(fails)
     summary["compared_with"] = prev_path.name if prev_path else None
     summary["self_graded"] = self_graded
+    summary["n_ungraded"] = n_ungraded
     return summary

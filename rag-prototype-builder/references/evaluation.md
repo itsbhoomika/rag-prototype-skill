@@ -6,6 +6,7 @@ One JSON object per line:
 {"id": "q1", "question": "What is the return window for kayaks?", "answerable": true, "user_id": "admin", "expected_sources": ["returns.md"], "expected_answer": "30 days from delivery"}
 ```
 - `expected_sources` matches against chunk ids by substring (file name or `file::n`). A file name is coarse: it passes if any chunk of that file is cited. For exact evidence use the chunk id (`returns.md::2`) once chunking is settled.
+- `expected_answer` is only for answerable questions. If the documents show the answer is "no", the question **is** answerable. Use `note` for anything meant for people, such as why a user must get no answer. `eval` refuses an unanswerable question that has an `expected_answer`.
 - Include, for a brief, roughly 10–30 questions:
   - answerable questions across every file type
   - paraphrased questions (to test whether embeddings are needed)
@@ -50,4 +51,6 @@ UPDATE_BASELINE=1 .venv/bin/python -m pytest tests/test_regression.py
 Never update it to turn a red build green.
 
 ## Reading offline numbers honestly
-Offline, `hit@k` and `mrr` are real search signals. `citation_hit` and the abstention metrics pass through the stub, so they catch plumbing breaks (guard, gate, wiring), not answer quality. Quality comes from `./ci.sh --live` and `--judge`.
+Offline, `hit@k` and `mrr` are real search signals. `citation_hit` and the abstention metrics pass through the stub, so they catch plumbing breaks (guard, gate, wiring), not answer quality. Quality comes from a real model with `--judge`, which `./ci.sh --live` runs. `--strict --judge` also fails if an answerable item has no `expected_answer`, or if no item is answerable.
+
+Each run saves `llms_served` and `judges_served`: the models the provider says really ran. Compare runs only when these match, because an alias, redirect or fallback can change the model. A run is also `self_graded` if any answer and any grade came from the same served model.

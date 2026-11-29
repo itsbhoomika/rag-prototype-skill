@@ -57,8 +57,8 @@ def scaffold(target: Path, sample: bool = True) -> list[str]:
         shutil.copy(fixtures / "questions.jsonl", data / "questions.jsonl")
     else:
         (data / "sample").mkdir()
-        (data / "questions.jsonl").write_text("")
-        (data / "users.json").write_text('{"users": {}}\n')
+        (data / "questions.jsonl").write_text("", encoding="utf-8")
+        (data / "users.json").write_text('{"users": {}}\n', encoding="utf-8")
 
     return sorted(str(p.relative_to(target)) for p in target.rglob("*") if p.is_file())
 
@@ -76,7 +76,7 @@ def main() -> int:
     print(f"Created {len(files)} files in {args.target}")
     print("Next steps:")
     print(f"  cd {args.target}")
-    print("  uv venv && uv pip install -r requirements.txt")
+    print("  uv venv && uv pip install --python .venv -r requirements.txt")
     print("  cp .env.example .env    # owner fills in keys; LLM_PROVIDER=offline runs without one (labelled test stub)")
     print("  ./ci.sh                 # must be green before any feature work")
     return 0

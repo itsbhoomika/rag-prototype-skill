@@ -25,7 +25,7 @@ stage() {  # stage "<name>" <command...>
 summary() { echo -e "\n=== Summary ==="; printf '%s\n' "${RESULTS[@]}"; }
 
 setup_check() {
-  [ -x "$PY" ] || { echo "No .venv. Run: uv venv && uv pip install -r requirements.txt"; return 1; }
+  [ -x "$PY" ] || { echo "No .venv. Run: uv venv && uv pip install --python .venv -r requirements.txt"; return 1; }
   $PY -c "import fastapi, numpy, pypdf, anthropic, openai" && echo "dependencies import OK"
 }
 
@@ -38,14 +38,15 @@ static_checks() {
 }
 
 live_smoke() {
-  # A live check must use a real model and must fail when golden items fail.
-  $PY -m backend.cli doctor --require-real || return 1
-  $PY -m backend.cli ingest >/dev/null && $PY -m backend.cli eval --label ci-live --strict
+  # A live check must use a real model, grade every answer, and fail when a golden item fails.
+  # Set JUDGE_PROVIDER/JUDGE_MODEL to a different model, or the run is marked self-graded.
+  $PY -m backend.cli doctor --require-real --judge || return 1  # checks the judge before paying for any answers
+  $PY -m backend.cli ingest >/dev/null && $PY -m backend.cli eval --label ci-live --strict --judge
 }
 
 stage "1. Setup"              setup_check
 stage "2. Static checks"      static_checks
-stage "3. Unit tests"         $PY -m pytest -q tests/test_pipeline.py
+stage "3. Unit tests"         $PY -m pytest -q tests/test_pipeline.py tests/test_review_fixes.py
 stage "4. API tests"          $PY -m pytest -q tests/test_api.py
 stage "5. Regression tests"   $PY -m pytest -q tests/test_regression.py
 [ $LIVE = 1 ] && stage "6. Live provider eval" live_smoke

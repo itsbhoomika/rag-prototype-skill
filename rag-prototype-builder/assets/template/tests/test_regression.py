@@ -7,7 +7,8 @@ Runs offline (stub LLM + keyword search), so it is deterministic and free.
 
 Two gates:
 1. tests/fixtures (always runs): the plumbing works on fixed data.
-2. data/ (the owner's documents, users and questions): runs once data/questions.jsonl has items.
+2. data/ (the owner's documents, users and questions): runs once data/questions.jsonl has items,
+   using the owner's search settings (CHUNK_SIZE, TOP_K and similar) from .env.
    The first run saves tests/data_baseline.json; after that, a drop fails CI.
 
 Improved a metric on purpose, or changed the question set? Update the baselines:
@@ -49,10 +50,10 @@ def test_fixture_metrics_do_not_regress(rag, tmp_path, monkeypatch):
     _check(summary, ROOT / "tests" / "regression_baseline.json")
 
 
-def test_owner_data_metrics_do_not_regress(tmp_path, monkeypatch):
+def test_owner_data_metrics_do_not_regress(owner_tuning, tmp_path, monkeypatch):
     questions = ROOT / "data" / "questions.jsonl"
     if not questions.exists() or not questions.read_text().strip():
-        pytest.skip("data/questions.jsonl is empty: add golden questions for your own documents (milestone M3)")
+        pytest.skip("data/questions.jsonl is empty: add golden questions for your own documents (milestones M1 and M2)")
     monkeypatch.setenv("LLM_PROVIDER", "offline")
     monkeypatch.setenv("EMBED_PROVIDER", "none")
     monkeypatch.setenv("DATA_DIR", str(ROOT / "data" / "sample"))

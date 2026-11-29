@@ -7,7 +7,7 @@
 
 Record every step as an eval run with a label (`baseline`, `hybrid`, `rerank`). Keep a step only if it improved a metric.
 
-## Filter before scoring
+## The access mask
 `allowed_mask(index, filters)` returns a boolean mask over all chunks. It is built from the server-side filters (`{"folder": [...]}`, where `"*"` means all).
 
 The mask is applied inside each ranking, before any top-k cut. What that guarantees, exactly:
@@ -20,7 +20,9 @@ What it does **not** guarantee: BM25 word statistics (IDF and average length) co
 Filtering a top-k list after retrieval is wrong. It returns fewer than k results, and the forbidden passages have already been ranked and may get logged.
 
 ## BM25
-Standard Okapi BM25 (`k1=1.5`, `b=0.75`) over lowercase word tokens. Postings are built at ingest and saved in `.index/`.
+Okapi BM25 (`k1=1.5`, `b=0.75`) with the always-positive form of IDF. `.index/` stores the chunks, and vectors if embeddings are on. The BM25 postings are rebuilt in memory each time the index loads.
+
+Words are lowercased in any script, keeping accents. Chinese and Japanese text is matched as character pairs. There is no stemming, and stop words are English only. Other languages written without spaces (such as Thai) match on whole phrases only, so use embeddings and test with real questions.
 
 ## Embeddings
 - Enable them with `EMBED_PROVIDER` (`openai`, `azure`, `gemini`, `ollama` or `local`). The owner sets this in `.env`.

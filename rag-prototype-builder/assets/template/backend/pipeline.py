@@ -59,6 +59,7 @@ class RAG:
         filters = filters_for(self.users, user_id)
         searched = self._searched_folders(filters)
         timings: dict[str, float] = {}
+        served = ""  # the model that answered; empty if no model was called or it refused
 
         t = time.perf_counter()
         hits = search(self.index, self.embedder, question, filters, self.s.top_k, self.s.candidates)
@@ -71,10 +72,11 @@ class RAG:
             t = time.perf_counter()
             try:
                 raw = self.llm.complete(SYSTEM_PROMPT, build_user_prompt(question, hits))
-            except LLMRefusal as e:  # a refusal is a real answer state, not a failure
-                raw = json.dumps({"abstain": True, "reason": f"model refusal: {e}"})
+                served = getattr(raw, "served", "")
+                ans = guard(raw, hits)
+            except LLMRefusal:  # a refusal is a real answer state, not a failure
+                ans = Answer("", [], True, "model refusal")
             # Any other provider error propagates to the caller. No fake answer is produced.
-            ans = guard(raw, hits)
             timings["generate_ms"] = _ms(t)
 
         labels = label_map(hits)
@@ -96,6 +98,7 @@ class RAG:
             "citations": [_hit_dict(lbl, labels[lbl]) for lbl in ans.citations],
             "retrieved": [_hit_dict(lbl, h) for lbl, h in labels.items()],
             "llm": self.llm.name,
+            "llm_served": served,
             "llm_is_test_stub": self.llm.provider == "offline",
             "embedder": self.embedder.name,
             "timings": timings,
@@ -150,6 +153,7 @@ class RAG:
                 "retrieved": [(r["chunk_id"], r["score"]) for r in result["retrieved"]],
                 "answer_sha1": _sha1(result["answer"]),
                 "llm": result["llm"],
+                "llm_served": result["llm_served"],
                 "timings": result["timings"],
             }
             with (self.s.log_dir / "traces.jsonl").open("a", encoding="utf-8") as f:
