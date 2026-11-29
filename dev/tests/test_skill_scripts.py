@@ -316,3 +316,24 @@ def test_every_install_command_targets_the_projects_own_venv():
     bad = [f"{p.name}: {line.strip()}" for p in files for line in p.read_text(encoding="utf-8").splitlines()
            if "uv pip install" in line and "uv pip install --python .venv" not in line and "uv pip install -q --python .venv" not in line]
     assert bad == []
+
+
+# ---------------------------------------------------------------- fake_model.py
+def test_fake_model_starts_even_if_the_hostname_lookup_is_slow(tmp_path):
+    """HTTPServer looks up the machine's name at startup. A slow lookup can exceed the script's wait."""
+    import time
+
+    port = tmp_path / "port"
+    code = ("import runpy, socket, sys, time\n"
+            "socket.getfqdn = lambda *_: time.sleep(60)\n"
+            f"sys.argv = ['fake_model.py', {str(port)!r}, {str(tmp_path / 'mode')!r}]\n"
+            f"runpy.run_path({str(ROOT / 'dev' / 'tests' / 'fake_model.py')!r}, run_name='__main__')\n")
+    proc = subprocess.Popen([sys.executable, "-c", code])
+    try:
+        deadline = time.time() + 5
+        while time.time() < deadline and not (port.exists() and port.read_text()):
+            time.sleep(0.05)
+        assert port.exists() and port.read_text().isdigit()
+    finally:
+        proc.kill()
+        proc.wait()

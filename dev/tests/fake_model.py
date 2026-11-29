@@ -7,6 +7,7 @@ its "judge" only marks an answer wrong if it contains "cannot".
 from __future__ import annotations
 
 import json
+import socketserver
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -42,6 +43,13 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(out)
 
 
-server = HTTPServer(("127.0.0.1", 0), Handler)
+class Server(HTTPServer):
+    def server_bind(self):
+        # Skip HTTPServer's own version: it looks up this machine's name, which can be slow.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+server = Server(("127.0.0.1", 0), Handler)
 PORT_FILE.write_text(str(server.server_port))
 server.serve_forever()

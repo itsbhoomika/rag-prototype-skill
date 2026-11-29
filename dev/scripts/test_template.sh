@@ -57,9 +57,9 @@ FORBIDDEN='{"id": "u1", "question": "What is the salary of Ana?", "answerable": 
 printf '%s\n%s\n' "$ANSWERABLE" "$FORBIDDEN" > data/questions.jsonl
 set_env LLM_PROVIDER openai; set_env JUDGE_PROVIDER openai; set_env JUDGE_MODEL other-judge
 echo right > "$WORK/mode"
-.venv/bin/python "$ROOT/dev/tests/fake_model.py" "$WORK/port" "$WORK/mode" & FAKE=$!
+.venv/bin/python "$ROOT/dev/tests/fake_model.py" "$WORK/port" "$WORK/mode" > "$WORK/fake.log" 2>&1 & FAKE=$!
 for _ in $(seq 50); do [ -s "$WORK/port" ] && break; sleep 0.1; done
-[ -s "$WORK/port" ] || { echo "FAIL: the fake model didn't start"; exit 1; }
+[ -s "$WORK/port" ] || { echo "FAIL: the fake model didn't start"; cat "$WORK/fake.log"; exit 1; }
 unset GEMINI_API_KEY
 export OPENAI_BASE_URL="http://127.0.0.1:$(cat "$WORK/port")/v1" OPENAI_API_KEY=local-test
 
