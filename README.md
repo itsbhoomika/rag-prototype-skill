@@ -1,4 +1,4 @@
-# rag-prototype-builder: a skill that builds a basic reliable RAG POC
+# rag-prototype-builder: a skill that builds a reliable RAG POC
 
 Turn "answer questions about these documents, and each user only sees their own folders" into a **working, tested app in one sitting**.
 
