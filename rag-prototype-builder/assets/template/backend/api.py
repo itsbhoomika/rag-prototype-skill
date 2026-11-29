@@ -69,7 +69,8 @@ class AskResponse(BaseModel):
     ignored_instructions: list[FlaggedPassage]  # retrieved passages that talk to the model
     citations: list[Passage]
     retrieved: list[Passage]       # only passages this user is allowed to see
-    llm: str
+    llm: str                       # the configured model
+    llm_served: str                # the model the provider says answered; "" if none did
     llm_is_test_stub: bool
     embedder: str
     timings: dict[str, float]

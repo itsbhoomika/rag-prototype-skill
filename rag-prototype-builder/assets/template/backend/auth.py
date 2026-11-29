@@ -1,7 +1,7 @@
 """Authorization: the server decides what each user may see.
 
 The client sends only a user id. The allowed folders come from data/users.json on the
-server, are turned into retrieval filters here, and are applied before scoring.
+server, are turned into retrieval filters here, and are applied inside each ranking, before any top-k cut.
 The client can never send its own filters.
 
 Prototype limit: the user id is taken on trust from the request (no login). In
@@ -28,7 +28,7 @@ class User:
 def load_users(path: Path) -> dict[str, User]:
     if not path.exists():
         raise FileNotFoundError(f"Users file not found: {path}")
-    raw = json.loads(path.read_text())
+    raw = json.loads(path.read_text(encoding="utf-8"))
     return {
         uid: User(uid, u.get("role", ""), tuple(u.get("allowed_folders", [])))
         for uid, u in raw.get("users", {}).items()

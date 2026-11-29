@@ -14,6 +14,7 @@ import json
 import math
 import re
 import time
+import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -23,7 +24,8 @@ import numpy as np
 from .ingest import Chunk
 from .providers import Embedder
 
-TOKEN = re.compile(r"[a-z0-9]+")
+# Chinese characters and Japanese kana: written without spaces, so they are indexed as character pairs.
+CJK = re.compile(r"([\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]+)")
 STOP = set(
     "a an and are as at be by for from has have how i in is it its of on or that the this to was what when "
     "where which who why will with do does can you your".split()
@@ -32,7 +34,19 @@ RRF_K = 60  # standard constant; avoids tuning weights between BM25 and cosine s
 
 
 def tokenize(text: str) -> list[str]:
-    return [t for t in TOKEN.findall(text.lower()) if t not in STOP]
+    """Lowercase words in any script, keeping accents and combining marks. Chinese and Japanese
+    text becomes overlapping character pairs. Stop words are English only. Other languages written
+    without spaces (such as Thai) match on whole phrases only: use embeddings for those."""
+    text = unicodedata.normalize("NFKC", text).casefold()
+    words = "".join(c if unicodedata.category(c)[0] in "LMN" else " " for c in text).split()
+    out: list[str] = []
+    for word in words:
+        for part in filter(None, CJK.split(word)):
+            if CJK.fullmatch(part):
+                out += [part[i : i + 2] for i in range(max(len(part) - 1, 1))]
+            elif part not in STOP:
+                out.append(part)
+    return out
 
 
 @dataclass
@@ -90,13 +104,13 @@ class Index:
         elif vec_path.exists():
             vec_path.unlink()
         meta = {"embed_id": self.embed_id, "n_chunks": len(self.chunks), "built_at": time.strftime("%Y-%m-%dT%H:%M:%S")}
-        (directory / "meta.json").write_text(json.dumps(meta, indent=2))
+        (directory / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
     @classmethod
     def load(cls, directory: Path) -> "Index":
         if not (directory / "meta.json").exists():
             raise FileNotFoundError(f"No index in {directory}. Run: python -m backend.cli ingest")
-        meta = json.loads((directory / "meta.json").read_text())
+        meta = json.loads((directory / "meta.json").read_text(encoding="utf-8"))
         lines = (directory / "chunks.jsonl").read_text(encoding="utf-8").splitlines()
         vec_path = directory / "vectors.npy"
         return cls([Chunk(**json.loads(l)) for l in lines if l.strip()],

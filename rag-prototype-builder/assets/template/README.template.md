@@ -17,7 +17,7 @@ tests/fixtures/                 fixed fictional data the tests use, so they pass
 
 ## Run it
 ```bash
-uv venv && uv pip install -r requirements.txt
+uv venv && uv pip install --python .venv -r requirements.txt
 cp .env.example .env        # put your API key in .env (LLM_PROVIDER=offline runs with no key, as a labelled test stub)
 .venv/bin/python -m backend.cli doctor
 .venv/bin/python -m backend.cli ingest

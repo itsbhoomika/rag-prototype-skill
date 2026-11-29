@@ -21,15 +21,16 @@
 ## Prototype limit (always state it)
 **This is simulated identity, not access control against a real attacker.** The user id is taken on trust from the request, because there is no login: anyone who can reach the API can claim to be any user. The UI labels the picker as a simulation. Say this in the plan, the README and the final report. In production it comes from a verified session or token (SSO, JWT), and `filters_for()` stays the same. For a database-backed variant, add row-level security as a second layer (see `nextjs-supabase-variant.md`).
 
-## Tests every brief needs (write them first, in M2)
+## Tests every brief needs (write them first, in M1)
 1. For each user: a question that matches only a forbidden folder returns no passage from that folder, even though the query matches it exactly.
 2. For each user: an allowed question retrieves from the allowed folder.
 3. An unknown user gets 403 from the API.
 4. Sending a `filters` field gets 422.
 5. An eval question with `answerable: false` for a user asking about another group's document, scored as an abstention.
 
-## Wrong patterns (`check_rules.py` catches the common ones)
-- Accepting `filters`, `folders`, `groups` or `allowed_folders` in the request body.
-- Filtering a top-k list after search.
+## Wrong patterns
+`check_rules.py` looks for common forms of the first two, but it can miss them. `tests/test_api.py` also checks the request schema FastAPI generates for every route, so it sees aliases and models from other files. Neither can see what a route does with an ordinary-looking input, or inputs read straight from a raw `Request` in another file. The tests above and a manual review cover the rest.
+- Accepting access fields (`filters`, `folders`, `groups`, `roles` and similar names or aliases), or raw JSON, from the client.
+- Not passing the `allowed_mask()` result to every ranking, for example filtering a top-k list after search.
 - Putting folder lists in the frontend and trusting them.
 - Logging passage text of records the user wasn't allowed to see.

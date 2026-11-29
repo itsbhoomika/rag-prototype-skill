@@ -1,6 +1,10 @@
 -- Supabase / Postgres + pgvector schema for the Next.js variant of the RAG prototype.
--- Run once in the Supabase SQL editor. Authorization lives inside match_chunks(),
--- so the application cannot "forget" to filter: rows outside the caller's groups are never scored.
+-- Run once in the Supabase SQL editor. match_chunks() and
+-- match_chunks_fts() return only rows in the groups they are given. They trust user_groups, and the
+-- service-role key can read the tables directly, so server code must take the groups from a verified
+-- user and always use these functions. With the HNSW index, pgvector filters AFTER the index scan:
+-- other groups' rows may be compared, but are not returned, and small groups can get too few rows
+-- (see references/nextjs-supabase-variant.md).
 
 create extension if not exists vector;
 
@@ -27,7 +31,7 @@ create index if not exists chunks_embedding_hnsw on chunks using hnsw (embedding
 create index if not exists chunks_groups_gin    on chunks using gin (allowed_groups);
 create index if not exists chunks_fts_gin       on chunks using gin (fts);
 
--- Dense search restricted to the caller's groups (filter before scoring).
+-- Dense search restricted to the caller's groups (forbidden rows are never returned).
 create or replace function match_chunks(
   query_embedding vector(768),
   user_groups     text[],

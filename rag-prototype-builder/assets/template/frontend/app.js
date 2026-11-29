@@ -201,7 +201,7 @@ function alsoSearched(r) {
 
 function metaRow(r, withCopy) {
   const row = el("div", { className: "meta" },
-    el("span", { text: `${r.llm}${r.llm_is_test_stub ? " (test stand-in)" : ""}` }), el("span", { text: timing(r.timings) }));
+    el("span", { text: `${r.llm_served || r.llm}${r.llm_is_test_stub ? " (test stand-in)" : ""}` }), el("span", { text: timing(r.timings) }));
   if (withCopy) {
     const copy = el("button", { className: "link", text: "Copy answer", attrs: { type: "button" } });
     copy.addEventListener("click", async () => {

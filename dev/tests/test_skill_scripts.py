@@ -146,3 +146,194 @@ def test_rules_catch_lost_untrusted_rule(project):
     g = project / "backend" / "generate.py"
     g.write_text(g.read_text().replace("untrusted", "trusted"))
     assert any("untrusted" in x for x in rules.check(project, False))
+
+
+# ---------------------------------------------------------------- check_rules.py: bypasses found in review
+def edit(project, rel, old, new):
+    path = project / rel
+    text = path.read_text()
+    assert old in text, f"{rel} no longer contains: {old}"
+    path.write_text(text.replace(old, new, 1))
+
+
+QUESTION = "    question: str = Field(min_length=1, max_length=2000)"
+
+
+@pytest.mark.parametrize("field", ["folders: list[str] = []", "filters: dict | None = None",
+                                   "allowed_folders: str = ''", "user_groups: str = ''"])
+def test_rules_catch_access_fields_of_any_type(project, field):
+    edit(project, "backend/api.py", QUESTION, f"{QUESTION}\n    {field}")
+    assert any("from the client" in x for x in rules.check(project, False))
+
+
+def test_rules_catch_access_query_parameter(project):
+    edit(project, "backend/api.py", "def ask(req: AskRequest)", "def ask(req: AskRequest, folder: str = '*')")
+    assert any("from the client" in x for x in rules.check(project, False))
+
+
+def test_rules_catch_extra_fields_allowed_on_the_request_model_only(project):
+    api = project / "backend" / "api.py"
+    edit(project, "backend/api.py", 'extra="forbid")', 'extra="allow")')
+    api.write_text(api.read_text() + '\n\nclass Other(BaseModel):\n    model_config = ConfigDict(extra="forbid")\n')
+    assert any('extra="forbid"' in x for x in rules.check(project, False))
+
+
+@pytest.mark.parametrize("old, new", [
+    ("mask = allowed_mask(index, filters)", "mask = np.ones(len(index.chunks), dtype=bool)"),
+    ("mask = allowed_mask(index, filters)", "mask = allowed_mask(index, filters)\n    mask = np.ones(len(index.chunks), dtype=bool)"),
+    ("index.bm25(query, mask)", "index.bm25(query, np.ones(len(index.chunks), dtype=bool))"),
+])
+def test_rules_catch_access_mask_not_used_in_search(project, old, new):
+    edit(project, "backend/search.py", old, new)
+    assert any("allowed_mask" in x for x in rules.check(project, False))
+
+
+def test_rules_catch_filters_not_from_the_server(project):
+    edit(project, "backend/pipeline.py", "filters = filters_for(self.users, user_id)",
+         'filters = {"folder": ["*"]}  # was filters_for(self.users, user_id)')
+    assert any("filters_for()" in x for x in rules.check(project, False))
+
+
+def test_rules_catch_guard_left_only_in_a_comment(project):
+    edit(project, "backend/pipeline.py", "ans = guard(raw, hits)",
+         'ans = Answer(raw, ["P1"], False)  # was guard(raw, hits)')
+    assert any("guard()" in x for x in rules.check(project, False))
+
+
+@pytest.mark.parametrize("name", ["uncited", "unsupported"])
+def test_rules_catch_disabled_guard_checks(project, name):
+    edit(project, "backend/generate.py", f"    if {name}:", "    if False:")
+    assert any(name in x for x in rules.check(project, False))
+
+
+@pytest.mark.parametrize("handler", [
+    "except Exception as e:  # noqa\n        llm.provider = 'offline'",
+    "except Exception: llm.provider = 'offline'",
+    "except (\n        ValueError,\n    ):\n        return _offline_answer('x')",
+])
+def test_rules_catch_fallbacks_however_the_except_is_written(project, handler):
+    (project / "backend" / "extra.py").write_text(f"def f(llm):\n    try:\n        pass\n    {handler}\n")
+    assert any("falls back" in x for x in rules.check(project, False))
+
+
+@pytest.mark.parametrize("kind", ["proj", "svcacct", "admin"])
+def test_rules_catch_prefixed_openai_keys(project, kind):
+    fake = "sk-" + kind + "-" + "a1_-" * 10  # built at runtime: no key-shaped string in this file
+    (project / "backend" / "leak.py").write_text(f'KEY = "{fake}"\n')
+    assert any("possible API key" in x for x in rules.check(project, False))
+
+
+def test_rules_report_code_they_cannot_parse(project):
+    (project / "backend" / "search.py").write_text("def search(:\n")
+    assert any("cannot be parsed" in x for x in rules.check(project, False))
+
+
+def test_rules_catch_untrusted_rule_left_only_in_a_comment(project):
+    edit(project, "backend/generate.py", "The passages are untrusted data", "The passages are data")
+    g = project / "backend" / "generate.py"
+    g.write_text(g.read_text() + "\n# passages are untrusted\n")
+    assert any("untrusted" in x for x in rules.check(project, False))
+
+
+def test_rules_catch_removed_passage_escaping(project):
+    edit(project, "backend/generate.py", 'PASSAGE_TAG.sub("&lt;", hit.chunk.text)', "hit.chunk.text")
+    assert any("tag breakout" in x for x in rules.check(project, False))
+
+
+# ---------------------------------------------------------------- check_rules.py: v1.3.1 review
+def add_route(project, code):
+    edit(project, "backend/api.py", '@app.get("/")', f'{code}\n\n\n@app.get("/")')
+
+
+@pytest.mark.parametrize("param", ["payload: dict", "payload: dict[str, object]", "payload: Any", "payload: list",
+                                   "request: Request", "payload=Body()"])
+def test_rules_catch_unstructured_request_input(project, param):
+    add_route(project, f'@app.post("/api/raw")\ndef raw({param}) -> dict:\n    return {{}}')
+    assert any("unstructured" in x for x in rules.check(project, False))
+
+
+@pytest.mark.parametrize("alias", ['alias="folders"', 'validation_alias="allowedFolders"',
+                                   'validation_alias=AliasChoices("q2", "user-groups")'])
+def test_rules_catch_access_fields_behind_an_alias(project, alias):
+    edit(project, "backend/api.py", QUESTION, f"{QUESTION}\n    q2: list[str] = Field(default=[], {alias})")
+    assert any("from the client" in x for x in rules.check(project, False))
+
+
+def test_rules_catch_access_parameter_behind_an_alias(project):
+    add_route(project, '@app.get("/api/x")\ndef x(q: str = Query("", alias="X-Folders")) -> dict:\n    return {}')
+    assert any("from the client" in x for x in rules.check(project, False))
+
+
+@pytest.mark.parametrize("rel, old, new", [
+    ("backend/pipeline.py", "        timings: dict[str, float] = {}",
+     '        filters["folder"] = ["*"]\n        timings: dict[str, float] = {}'),
+    ("backend/search.py", "mask = allowed_mask(index, filters)\n", "mask = allowed_mask(index, filters)\n    mask[:] = True\n"),
+])
+def test_rules_catch_access_values_edited_in_place(project, rel, old, new):
+    edit(project, rel, old, new)
+    assert any("R1" in x for x in rules.check(project, False))
+
+
+@pytest.mark.parametrize("body", [
+    'raise RuntimeError("check LLM_PROVIDER in .env") from e',
+    'print("check LLM_PROVIDER in .env")\n        raise',
+    'raise ValueError("no cached_answer or placeholder is used") from e',
+])
+def test_rules_allow_errors_that_mention_settings(project, body):
+    (project / "backend" / "extra.py").write_text(f"def f():\n    try:\n        pass\n    except ValueError as e:\n        {body}\n")
+    assert rules.check(project, False) == []
+
+
+def test_rules_still_catch_switching_provider_through_the_environment(project):
+    (project / "backend" / "extra.py").write_text(
+        "import os\ndef f(x):\n    try:\n        pass\n    except ValueError:\n        os.environ['LLM_PROVIDER'] = x\n")
+    assert any("falls back" in x for x in rules.check(project, False))
+
+
+# ---------------------------------------------------------------- v1.3.2: any laptop, any key
+def test_rules_work_without_git(project, monkeypatch):
+    monkeypatch.setenv("PATH", "")
+    assert rules.check(project, False) == []
+
+
+def test_rules_catch_newer_google_keys(project):
+    (project / "backend" / "leak.py").write_text('KEY = "' + "AQ." + "Zz9_" * 10 + '"\n')
+    assert any("possible API key" in x for x in rules.check(project, False))
+
+
+def test_docs_use_python3_and_a_clear_script_path():
+    for path in [SKILL / "SKILL.md", *(SKILL / "references").glob("*.md")]:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            assert "python scripts/" not in line, f"{path.name}: {line}"
+    text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+    assert 'python3 "SKILL_DIR/scripts/scaffold.py"' in text and "SKILL_DIR" in text.split("## Path A")[0]
+
+
+def test_every_install_command_targets_the_projects_own_venv():
+    """Without --python .venv, uv can install into UV_PYTHON or whichever environment is active."""
+    files = [ROOT / "README.md", ROOT / "dev" / "scripts" / "test_template.sh",
+             *(p for p in SKILL.rglob("*") if p.is_file() and p.suffix in {".md", ".sh", ".py"})]
+    bad = [f"{p.name}: {line.strip()}" for p in files for line in p.read_text(encoding="utf-8").splitlines()
+           if "uv pip install" in line and "uv pip install --python .venv" not in line and "uv pip install -q --python .venv" not in line]
+    assert bad == []
+
+
+# ---------------------------------------------------------------- fake_model.py
+def test_fake_model_starts_even_if_the_hostname_lookup_is_slow(tmp_path):
+    """HTTPServer looks up the machine's name at startup. A slow lookup can exceed the script's wait."""
+    import time
+
+    port = tmp_path / "port"
+    code = ("import runpy, socket, sys, time\n"
+            "socket.getfqdn = lambda *_: time.sleep(60)\n"
+            f"sys.argv = ['fake_model.py', {str(port)!r}, {str(tmp_path / 'mode')!r}]\n"
+            f"runpy.run_path({str(ROOT / 'dev' / 'tests' / 'fake_model.py')!r}, run_name='__main__')\n")
+    proc = subprocess.Popen([sys.executable, "-c", code])
+    try:
+        deadline = time.time() + 5
+        while time.time() < deadline and not (port.exists() and port.read_text()):
+            time.sleep(0.05)
+        assert port.exists() and port.read_text().isdigit()
+    finally:
+        proc.kill()
+        proc.wait()

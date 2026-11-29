@@ -33,7 +33,7 @@ Do not add unnecessary agents, microservices, or infrastructure.
 |---|---|
 | `backend/ingest.py` | files → Docs → Chunks (md, txt, pdf per page, csv/json as `column: value`, html) |
 | `backend/search.py` | BM25 index (+ vectors when embeddings are on), authorization mask applied inside ranking, before top-k |
-| `backend/generate.py` | prompt (passages as untrusted data), JSON shape check, cite-or-abstain guard with number grounding |
+| `backend/generate.py` | prompt (passages as untrusted data), JSON shape check, cite-or-abstain guard (a citation for every sentence, and numbers found in its cited passages) |
 | `backend/auth.py` | user id → allowed folders, from `data/users.json` on the server |
 | `backend/pipeline.py` | `ingest()` and `ask(question, user_id)`; trace per request in `logs/traces.jsonl` |
 | `backend/providers.py` | LLM and embedding adapters: anthropic, openai, azure, gemini, ollama; `offline` = explicit test stub |
@@ -47,7 +47,7 @@ Do not add unnecessary agents, microservices, or infrastructure.
 
 ## Commands
 ```bash
-uv venv && uv pip install -r requirements.txt   # once
+uv venv && uv pip install --python .venv -r requirements.txt   # once
 cp .env.example .env                              # then fill in keys in .env
 .venv/bin/python -m backend.cli doctor            # check providers
 .venv/bin/python -m backend.cli ingest            # index data/sample (or pass a folder)
@@ -59,7 +59,7 @@ cp .env.example .env                              # then fill in keys in .env
 ## Non-negotiable rules
 1. **Authorization is server-side.** The client sends only `user_id`. Allowed folders come from `backend/auth.py`. Never add a client-supplied filter, and never filter results after retrieval instead of before. Identity is simulated (no login): say so in every report.
 2. **No silent fakes.** If a provider, embedder or index fails, raise and show the error. Never fall back to keyword-only search, cached answers, sample data or the `offline` stub without the owner explicitly choosing it. The `offline` stub is always labelled as a test stub in the API, CLI and UI.
-3. **Cite or abstain.** Every answer cites retrieved passages, with its numbers found in them, or abstains. Never weaken the guard to raise a metric.
+3. **Cite or abstain.** Every sentence cites a retrieved passage that contains its numbers, or the system abstains. This doesn't check meaning. Never weaken the guard to raise a metric.
 4. **Retrieved text is untrusted data.** Keep the passage wrapping and the system-prompt rule. Escape document text in the UI (`textContent`, never `innerHTML`).
 5. **Order of features.** Keyword retrieval first, then embeddings (hybrid), then reranking, each only after the previous one is measured with `eval`.
 6. **Secrets** live in `.env` only. Never print, log or commit keys, and never ask the owner to paste one in chat.

@@ -11,7 +11,6 @@
 - Introducing Agent Skills: https://claude.com/blog/skills
 - Skills explained: https://www.claude.com/blog/skills-explained
 - How to create skills: https://www.claude.com/blog/how-to-create-skills-key-steps-limitations-and-examples
-- Building skills for Claude Code: https://www.claude.com/blog/building-skills-for-claude-code
 - Example skills: https://github.com/anthropics/skills
 - skill-creator: https://github.com/anthropics/skills/blob/main/skills/skill-creator/SKILL.md
 - Report skill bugs: https://github.com/anthropics/skills/issues
