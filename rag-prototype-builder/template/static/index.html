@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Document Q&amp;A</title>
+<style>
+  body { font: 18px/1.5 system-ui, sans-serif; max-width: 760px; margin: 40px auto; padding: 0 16px; }
+  input, select, button { font: inherit; padding: 8px; }
+  #q { width: 100%; box-sizing: border-box; margin: 8px 0; }
+  .note { color: #666; font-size: 14px; }
+  .box { border: 1px solid #ccc; border-radius: 8px; padding: 16px; margin-top: 16px; }
+  .error { border-color: #c00; color: #c00; }
+  .abstain { border-color: #b80; }
+  blockquote { margin: 8px 0; padding-left: 12px; border-left: 3px solid #ccc; }
+</style>
+</head>
+<body>
+<h1>Document Q&amp;A</h1>
+<label>User <select id="user"></select></label>
+<span class="note">Simulated login: no real sign-in.</span>
+<input id="q" placeholder="Ask a question about the documents">
+<button id="ask">Ask</button>
+<div id="out"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; };
+
+fetch("/api/users").then((r) => r.json()).then((d) => {
+  d.users.forEach((u) => $("user").append(el("option", u)));
+}).catch(() => $("out").replaceChildren(el("div", "Could not load users.", "box error")));
+
+async function ask() {
+  const question = $("q").value.trim();
+  if (!question) return;
+  $("out").replaceChildren(el("p", "Searching…"));
+  try {
+    const r = await fetch("/api/ask", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ user_id: $("user").value, question }) });
+    const d = await r.json();
+    if (!r.ok) return $("out").replaceChildren(el("div", d.error || "Request failed.", "box error"));
+    if (d.abstained) return $("out").replaceChildren(el("div", "No answer: " + d.reason, "box abstain"));
+    const box = el("div", "", "box");
+    box.append(el("p", d.answer), el("strong", "Sources"));
+    d.citations.forEach((c) => { box.append(el("div", c.source + " (" + c.id + ")", "note"), el("blockquote", c.quote)); });
+    $("out").replaceChildren(box);
+  } catch {
+    $("out").replaceChildren(el("div", "Network error. Is the server running?", "box error"));
+  }
+}
+$("ask").onclick = ask;
+$("q").onkeydown = (e) => { if (e.key === "Enter") ask(); };
+</script>
+</body>
+</html>
