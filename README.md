@@ -1,4 +1,4 @@
-# rag-prototype-skill
+# rag-prototype-builder: a skill that builds a reliable RAG POC
 
 A Claude Code skill that starts a small, tested RAG app and lets you build on it.
 
