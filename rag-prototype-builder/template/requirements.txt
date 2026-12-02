@@ -1,0 +1,7 @@
+anthropic
+fastapi
+uvicorn
+pypdf
+python-dotenv
+pytest
+httpx
