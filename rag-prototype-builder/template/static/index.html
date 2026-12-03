@@ -42,7 +42,7 @@ async function ask() {
     if (d.abstained) return $("out").replaceChildren(el("div", "No answer: " + d.reason, "box abstain"));
     const box = el("div", "", "box");
     box.append(el("p", d.answer), el("strong", "Sources"));
-    d.citations.forEach((c) => { box.append(el("div", c.source + " (" + c.id + ")", "note"), el("blockquote", c.quote)); });
+    d.citations.forEach((c) => { box.append(el("div", c.source + (c.page ? " p." + c.page : "") + " (" + c.id + ")", "note"), el("blockquote", c.quote)); });
     $("out").replaceChildren(box);
   } catch {
     $("out").replaceChildren(el("div", "Network error. Is the server running?", "box error"));
