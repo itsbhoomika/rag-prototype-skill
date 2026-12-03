@@ -9,7 +9,7 @@ SYSTEM = """Answer the question using ONLY the passages.
 
 
 def build_prompt(question: str, passages: list[dict]) -> str:
-    blocks = [f'<passage id="{p["id"]}" source="{p["source"]}">\n'
+    blocks = [f'<passage id="{p["id"]}" source="{p["source"]}" page="{p.get("page", 0)}">\n'
               f'{re.sub(r"</?passage", "[tag removed]", p["text"], flags=re.I)}\n</passage>' for p in passages]
     return "\n".join(blocks) + f"\n\nQuestion: {question}"
 
@@ -40,7 +40,7 @@ def check(raw: str, passages: list[dict]) -> dict:
         quote = c.get("quote", "") if p else ""
         if not p or not isinstance(quote, str) or len(quote.strip()) < 3 or _norm(quote) not in _norm(p["text"]):
             return abstain("a citation did not match its passage")
-        cites.append({"id": p["id"], "source": p["source"], "quote": quote.strip()})
+        cites.append({"id": p["id"], "source": p["source"], "page": p.get("page", 0), "quote": quote.strip()})
     if not cites:
         return abstain("the answer had no citation")
     return {"abstained": False, "reason": "", "answer": data["answer"].strip(), "citations": cites}

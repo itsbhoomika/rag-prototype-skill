@@ -74,3 +74,44 @@ def test_missing_key_is_a_model_error(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "")
     with pytest.raises(llm.ModelError):
         llm.ask_model("s", "p")
+
+
+def test_chunks_follow_headings_with_overlap(monkeypatch):
+    monkeypatch.setattr(store, "CHUNK_CHARS", 40)
+    monkeypatch.setattr(store, "OVERLAP_CHARS", 20)
+    text = "# Returns\nKayaks: 30 days. Tents: 60 days.\n\nRefunds take 5 days.\n\n2.1 Warranty\nFive years."
+    chunks = store.chunk(text)
+    assert chunks[0].startswith("Returns\n") and chunks[-1] == "2.1 Warranty\nFive years."
+    assert chunks[1] == "Returns\nTents: 60 days.\n\nRefunds take 5 days."  # overlap carried over
+
+
+def test_hybrid_search_filters_folders(setup, monkeypatch):
+    chromadb = pytest.importorskip("chromadb")
+
+    class FakeEmbed(chromadb.EmbeddingFunction):  # word-count vectors: offline and deterministic
+        def __init__(self):
+            pass
+
+        def __call__(self, input):
+            return [[float(t.lower().count(w)) for w in ("kayak", "return", "price")] + [1.0] for t in input]
+    monkeypatch.setenv("SEARCH_MODE", "hybrid")
+    monkeypatch.setattr(store, "EMBED", FakeEmbed())
+    _, db = setup
+    store.build_index(db.parent / "docs", db)
+    assert {p["folder"] for p in store.search(db, "kayak", ["catalog"])} == {"catalog"}
+    assert len(store.search(db, "kayak", ["*"])) == 2
+
+
+@pytest.mark.parametrize("raw", ["not json", json.dumps({"correct": "yes", "faithful": True})])
+def test_bad_judge_output_is_an_error(monkeypatch, raw):
+    import eval as ev
+    monkeypatch.setattr(llm, "ask_judge", lambda *a: raw)
+    q = {"question": "q", "expected_answer": "a"}
+    with pytest.raises((llm.ModelError, ValueError)):
+        ev.judge(q, [], {"answer": "a", "citations": []})
+
+
+def test_missing_gemini_key_is_a_model_error(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    with pytest.raises(llm.ModelError):
+        llm.ask_judge("s", "p", {})
