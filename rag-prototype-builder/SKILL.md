@@ -4,12 +4,12 @@ description: Starts a small, tested RAG app (question answering over documents w
 license: MIT
 metadata:
   author: itsbhoomika
-  version: 2.1.0
+  version: 2.2.0
 ---
 
 # RAG Prototype Builder
 
-A starter to build on: heading-aware chunking with overlap, SQLite BM25 search (Chroma hybrid ready, off by default), one Claude call, a quote check, a FastAPI API, one page, offline tests and an eval script with a Gemini judge (needs `GEMINI_API_KEY`).
+A starter to build on: heading-aware chunking with overlap, SQLite BM25 search (Chroma hybrid ready, off by default), one Claude call, a quote check, a FastAPI API, a reader page (answer on the left, cited source highlighted on the right, planted instructions flagged), offline tests and an eval script with a Gemini judge (needs `GEMINI_API_KEY`).
 
 ## Start
 ```bash

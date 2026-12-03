@@ -144,3 +144,12 @@ def search(db_path: Path, question: str, folders: list[str], k: int = 5) -> list
         rows = keyword_search(db_path, question, folders, k)
     return [{"id": f"P{i}", "text": t, "source": s, "folder": f, "page": p}
             for i, (t, s, f, p) in enumerate(rows, 1)]
+
+
+def stats(db_path: Path) -> tuple[int, dict]:
+    """(number of chunks, first row per source file). Used by the reader page."""
+    con = sqlite3.connect(db_path)
+    total = con.execute("SELECT count(*) FROM passages").fetchone()[0]
+    first = dict(con.execute("SELECT source, min(rowid) FROM passages GROUP BY source").fetchall())
+    con.close()
+    return total, first
